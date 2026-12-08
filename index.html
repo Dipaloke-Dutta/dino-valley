@@ -1,0 +1,1088 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dino Valley — Interactive Cretaceous Ecosystem</title>
+  <style>
+    :root {
+      --bg: #12131a;
+      --panel: #191a24;
+      --border: #343746;
+      --text: #f8f8f2;
+      --muted: #9aa2c6;
+      --green: #50fa7b;
+      --red: #ff5555;
+      --purple: #bd93f9;
+      --cyan: #8be9fd;
+      --orange: #ffb86c;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      min-height: 100vh;
+      padding: 20px 16px;
+    }
+    .shell {
+      width: 100%;
+      max-width: 1240px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      overflow: hidden;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+    }
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 18px;
+      background: #14151e;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .brand h1 {
+      font-size: 1.05rem;
+      letter-spacing: 0.4px;
+    }
+    .badge {
+      font-size: 0.72rem;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: rgba(80, 250, 123, 0.14);
+      color: var(--green);
+      border: 1px solid rgba(80, 250, 123, 0.35);
+      font-weight: 600;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    select, button {
+      background: #21222c;
+      color: var(--text);
+      border: 1px solid #44475a;
+      border-radius: 8px;
+      padding: 6px 11px;
+      font-size: 0.82rem;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    select:hover, button:hover { border-color: var(--purple); }
+    button.primary {
+      background: linear-gradient(135deg, #ff5555, #d63636);
+      border-color: #ff6e6e;
+      font-weight: 600;
+    }
+    button.primary:hover { filter: brightness(1.08); }
+    button.accent {
+      background: rgba(189, 147, 249, 0.16);
+      border-color: var(--purple);
+      color: #e9dcff;
+    }
+    .canvas-wrap {
+      position: relative;
+      width: 100%;
+      background: #191a24;
+      user-select: none;
+      touch-action: none;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: auto;
+      cursor: grab;
+    }
+    canvas:active { cursor: grabbing; }
+    .ticker {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 18px;
+      background: #14151e;
+      border-top: 1px solid var(--border);
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+    .ticker strong { color: var(--cyan); }
+    .hint { color: var(--orange); font-weight: 500; }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <div class="topbar">
+      <div class="brand">
+        <span style="font-size:1.35rem;">🦖</span>
+        <h1>Dino Valley</h1>
+        <span class="badge" id="popBadge">7 Adults • 3 Eggs</span>
+      </div>
+      <div class="controls">
+        <select id="fighterA" title="Fighter A"></select>
+        <span style="color:var(--muted);font-weight:700;">VS</span>
+        <select id="fighterB" title="Fighter B"></select>
+        <button class="primary" id="btnFight">Start Duel</button>
+        <button class="accent" id="btnMove">Signature Move</button>
+        <button id="btnEgg">+ Lay Egg</button>
+        <button id="btnSound">🔊 Sound: ON</button>
+      </div>
+    </div>
+
+    <div class="canvas-wrap">
+      <canvas id="valley" width="1220" height="370"></canvas>
+    </div>
+
+    <div class="ticker">
+      <div id="eventLog"><strong>Valley Status:</strong> Peaceful Cretaceous morning. Click dinosaurs to interact, click eggs to rattle &amp; hatch, or drag a dinosaur onto another to duel.</div>
+      <div class="hint">Tip: Drag any adult dino up &amp; drop onto another to fight!</div>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("valley");
+    const ctx = canvas.getContext("2d");
+    const W = 1220;
+    const H = 370;
+    const GROUND_Y = 304;
+
+    // High-DPI setup
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = W * dpr;
+    canvas.height = H * dpr;
+    ctx.scale(dpr, dpr);
+
+    // Procedural Web Audio Synthesizer
+    const AudioFX = {
+      ctx: null,
+      enabled: true,
+      init() {
+        if (!this.ctx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (AC) this.ctx = new AC();
+        }
+        if (this.ctx && this.ctx.state === "suspended") this.ctx.resume();
+      },
+      tone(freq, endFreq, dur, type = "sawtooth", gainVal = 0.08) {
+        if (!this.enabled) return;
+        this.init();
+        if (!this.ctx) return;
+        const now = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, now);
+        osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + dur);
+        gain.gain.setValueAtTime(gainVal, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + dur);
+      },
+      roar() { this.tone(135, 48, 0.42, "sawtooth", 0.11); },
+      chirp() { this.tone(540, 880, 0.16, "triangle", 0.07); },
+      hit() { this.tone(150, 36, 0.22, "square", 0.12); },
+      rattle() { this.tone(420, 620, 0.07, "sine", 0.06); },
+      hatch() {
+        this.tone(330, 520, 0.14, "triangle", 0.08);
+        setTimeout(() => this.tone(520, 780, 0.18, "triangle", 0.08), 110);
+      }
+    };
+
+    const SPECIES = {
+      trex: {
+        name: "T-Rex", color: "#ff5555", dark: "#b33030", belly: "#ff9e9e",
+        speed: 56, scale: 1.08, hp: 130, eggPattern: "stripes",
+        moves: ["Seismic Jaw Crush", "Apex Tail Whip", "Meteor Body Slam"]
+      },
+      raptor: {
+        name: "Velociraptor", color: "#50fa7b", dark: "#269944", belly: "#b9f6ca",
+        speed: 90, scale: 0.84, hp: 95, eggPattern: "slashes",
+        moves: ["Sickle Claw Pounce", "360° Cyclone Slash", "Ambush Blitz"]
+      },
+      triceratops: {
+        name: "Triceratops", color: "#bd93f9", dark: "#7a50b5", belly: "#e5d4fc",
+        speed: 50, scale: 1.0, hp: 125, eggPattern: "horns",
+        moves: ["Triple-Horn Charge", "Aegis Frill Bash", "Tectonic Stomp"]
+      },
+      brachiosaurus: {
+        name: "Brachiosaurus", color: "#8be9fd", dark: "#3ca1b8", belly: "#d6f9ff",
+        speed: 38, scale: 1.24, hp: 150, eggPattern: "spots",
+        moves: ["Stratosphere Neck Slam", "Seismic Footfall", "Canopy Gale Sweep"]
+      },
+      stegosaurus: {
+        name: "Stegosaurus", color: "#ffb86c", dark: "#b8742c", belly: "#ffe2c2",
+        speed: 46, scale: 0.98, hp: 115, eggPattern: "diamonds",
+        moves: ["Thagomizer Spike Whip", "Solar Plate Flare", "Armored Flank Slam"]
+      },
+      ankylosaurus: {
+        name: "Ankylosaurus", color: "#2de2e6", dark: "#17868a", belly: "#b8f7f8",
+        speed: 42, scale: 0.94, hp: 140, eggPattern: "bands",
+        moves: ["Bony Tail Club Smash", "Carapace Fortress Roll", "Earthshaker Hammer"]
+      },
+      spinosaurus: {
+        name: "Spinosaurus", color: "#ff79c6", dark: "#b03b80", belly: "#ffcce9",
+        speed: 62, scale: 1.12, hp: 128, eggPattern: "waves",
+        moves: ["Radial Sail Tsunami", "Crocodilian Snap", "Dorsal Razor Rush"]
+      }
+    };
+
+    const SPECIES_KEYS = Object.keys(SPECIES);
+    let nextId = 1;
+
+    const world = {
+      time: 0,
+      cameraShake: 0,
+      hitStop: 0,
+      stars: Array.from({ length: 55 }, () => ({
+        x: Math.random() * W,
+        y: 14 + Math.random() * 145,
+        r: 0.7 + Math.random() * 1.5,
+        phase: Math.random() * Math.PI * 2
+      })),
+      embers: Array.from({ length: 22 }, () => ({
+        x: 205 + (Math.random() - 0.5) * 30,
+        y: 122 - Math.random() * 60,
+        vy: 14 + Math.random() * 20,
+        vx: (Math.random() - 0.5) * 14,
+        life: Math.random()
+      })),
+      pterosaurs: [
+        { x: 180, y: 68, speed: 44, phase: 0 },
+        { x: 760, y: 52, speed: 36, phase: 2.1 }
+      ],
+      dragonflies: [
+        { x: 860, y: 282, phase: 0 },
+        { x: 920, y: 276, phase: 1.7 }
+      ],
+      ferns: Array.from({ length: 16 }, (_, i) => ({
+        x: 45 + i * 76,
+        bend: 0,
+        size: 14 + (i % 3) * 4
+      })),
+      ripples: [],
+      shockwaves: [],
+      particles: [],
+      dinos: [],
+      eggs: []
+    };
+
+    function logEvent(html) {
+      document.getElementById("eventLog").innerHTML = html;
+    }
+
+    function createDino(type, x, growth = 1.0) {
+      const sp = SPECIES[type];
+      return {
+        id: nextId++,
+        type,
+        x,
+        y: GROUND_Y,
+        dir: Math.random() < 0.5 ? 1 : -1,
+        growth,
+        hp: sp.hp,
+        maxHp: sp.hp,
+        phase: Math.random() * Math.PI * 2,
+        blink: 2 + Math.random() * 4,
+        state: "roam", // roam | dragged | falling | fighting | react
+        stateTimer: 0,
+        liftY: 0,
+        reactionTimer: 0,
+        flipAngle: 0,
+        partner: null,
+        moveCooldown: 0
+      };
+    }
+
+    function createEgg(type, x) {
+      return {
+        id: nextId++,
+        type,
+        x: Math.max(70, Math.min(W - 70, x)),
+        y: GROUND_Y,
+        progress: 0,
+        maxTime: 18 + Math.random() * 8,
+        wobble: 0,
+        wobbleVel: 0
+      };
+    }
+
+    // Initial herd (all 7 species) + 3 species eggs
+    SPECIES_KEYS.forEach((key, idx) => {
+      world.dinos.push(createDino(key, 110 + idx * 165, 1.0));
+    });
+    world.eggs.push(createEgg("trex", 310));
+    world.eggs.push(createEgg("triceratops", 630));
+    world.eggs.push(createEgg("spinosaurus", 1040));
+
+    function refreshDropdowns() {
+      const selA = document.getElementById("fighterA");
+      const selB = document.getElementById("fighterB");
+      const prevA = selA.value;
+      const prevB = selB.value;
+      const adults = world.dinos.filter(d => d.growth >= 0.75);
+      const opts = adults.map(d =>
+        `<option value="${d.id}">#${d.id} ${SPECIES[d.type].name}</option>`
+      ).join("");
+      selA.innerHTML = opts;
+      selB.innerHTML = opts;
+      if (adults.some(d => String(d.id) === prevA)) selA.value = prevA;
+      if (adults.some(d => String(d.id) === prevB)) selB.value = prevB;
+      else if (adults.length > 1) selB.selectedIndex = 1;
+
+      document.getElementById("popBadge").textContent =
+        `${world.dinos.length} Dinos • ${world.eggs.length} Eggs`;
+    }
+    refreshDropdowns();
+
+    function spawnParticles(x, y, color, count = 12, speed = 95) {
+      for (let i = 0; i < count; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        const spd = 25 + Math.random() * speed;
+        world.particles.push({
+          x, y,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - 35,
+          life: 0.55 + Math.random() * 0.45,
+          maxLife: 1.0,
+          color,
+          size: 2.5 + Math.random() * 3
+        });
+      }
+    }
+
+    function spawnFloatingText(x, y, text, color = "#f8f8f2") {
+      world.particles.push({
+        x, y, vx: 0, vy: -34,
+        life: 1.15, maxLife: 1.15,
+        color, text
+      });
+    }
+
+    function triggerClickReaction(d) {
+      const sp = SPECIES[d.type];
+      d.reactionTimer = 0.9;
+      if (d.type === "trex") {
+        AudioFX.roar();
+        world.cameraShake = 8;
+        world.shockwaves.push({ x: d.x + d.dir * 35, y: d.y - 45, r: 8, maxR: 130, color: sp.color, alpha: 0.9 });
+        spawnFloatingText(d.x, d.y - 78, "ROAR!!", sp.color);
+      } else if (d.type === "raptor") {
+        AudioFX.chirp();
+        d.flipAngle = 0.01;
+        spawnParticles(d.x, d.y - 25, sp.color, 14);
+        spawnFloatingText(d.x, d.y - 70, "SKREE! 360°", sp.color);
+      } else {
+        AudioFX.chirp();
+        spawnParticles(d.x, d.y - 30, sp.color, 12);
+        spawnFloatingText(d.x, d.y - 72, `${sp.name}!`, sp.color);
+      }
+      logEvent(`<strong>${sp.name} #${d.id}:</strong> Reacted to your click!`);
+    }
+
+    function startDuel(a, b) {
+      if (!a || !b || a.id === b.id) return;
+      if (a.state === "fighting" || b.state === "fighting") return;
+      a.state = "fighting";
+      b.state = "fighting";
+      a.liftY = 0;
+      b.liftY = 0;
+      a.partner = b;
+      b.partner = a;
+      a.hp = a.maxHp;
+      b.hp = b.maxHp;
+      a.moveCooldown = 0.35;
+      b.moveCooldown = 0.75;
+      a.dir = a.x < b.x ? 1 : -1;
+      b.dir = b.x < a.x ? 1 : -1;
+      AudioFX.roar();
+      world.cameraShake = 7;
+      logEvent(`<strong>⚔️ DUEL STARTED:</strong> ${SPECIES[a.type].name} #${a.id} vs ${SPECIES[b.type].name} #${b.id}!`);
+    }
+
+    function executeMove(attacker, defender) {
+      if (!attacker || !defender) return;
+      const sp = SPECIES[attacker.type];
+      const move = sp.moves[Math.floor(Math.random() * sp.moves.length)];
+      const dmg = 22 + Math.floor(Math.random() * 18);
+      defender.hp = Math.max(0, defender.hp - dmg);
+      attacker.reactionTimer = 0.45;
+      world.cameraShake = 6;
+      world.hitStop = 0.045;
+      AudioFX.hit();
+      spawnParticles(defender.x, defender.y - 34, sp.color, 16, 120);
+      world.shockwaves.push({ x: defender.x, y: defender.y - 34, r: 6, maxR: 85, color: sp.color, alpha: 0.85 });
+      spawnFloatingText(attacker.x, attacker.y - 84, move, sp.color);
+      spawnFloatingText(defender.x, defender.y - 62, `-${dmg} HP`, "#ff5555");
+      logEvent(`<strong>💥 ${sp.name} #${attacker.id}</strong> used <strong>${move}</strong> (-${dmg} HP)!`);
+
+      if (defender.hp <= 0) {
+        const defName = SPECIES[defender.type].name;
+        const defType = defender.type;
+        const defX = defender.x;
+        attacker.state = "roam";
+        attacker.partner = null;
+        attacker.hp = attacker.maxHp;
+        world.dinos = world.dinos.filter(d => d.id !== defender.id);
+        world.eggs.push(createEgg(defType, defX));
+        spawnFloatingText(defX, GROUND_Y - 45, "🥚 Egg Laid!", "#f1fa8c");
+        logEvent(`<strong>🏆 ${sp.name} #${attacker.id}</strong> defeated ${defName}! A new ${defName} egg appeared in the valley.`);
+        refreshDropdowns();
+      }
+    }
+
+    // Button Controls
+    document.getElementById("btnFight").addEventListener("click", () => {
+      const idA = Number(document.getElementById("fighterA").value);
+      const idB = Number(document.getElementById("fighterB").value);
+      const a = world.dinos.find(d => d.id === idA);
+      const b = world.dinos.find(d => d.id === idB);
+      if (a && b && a.id !== b.id) {
+        a.x = W * 0.43;
+        b.x = W * 0.57;
+        startDuel(a, b);
+      }
+    });
+
+    document.getElementById("btnMove").addEventListener("click", () => {
+      const fighting = world.dinos.find(d => d.state === "fighting" && d.partner);
+      if (fighting) {
+        executeMove(fighting, fighting.partner);
+      } else {
+        const d = world.dinos[Math.floor(Math.random() * world.dinos.length)];
+        if (d) triggerClickReaction(d);
+      }
+    });
+
+    document.getElementById("btnEgg").addEventListener("click", () => {
+      const type = SPECIES_KEYS[Math.floor(Math.random() * SPECIES_KEYS.length)];
+      const egg = createEgg(type, 100 + Math.random() * (W - 200));
+      world.eggs.push(egg);
+      AudioFX.rattle();
+      refreshDropdowns();
+      logEvent(`<strong>🥚 New Nest:</strong> A ${SPECIES[type].name} egg appeared! Click it to accelerate hatching.`);
+    });
+
+    document.getElementById("btnSound").addEventListener("click", (e) => {
+      AudioFX.enabled = !AudioFX.enabled;
+      e.target.textContent = AudioFX.enabled ? "🔊 Sound: ON" : "🔇 Sound: OFF";
+    });
+
+    // Pointer Drag-to-Fight & Egg Clicking
+    let dragState = null;
+
+    function getPointerPos(e) {
+      const rect = canvas.getBoundingClientRect();
+      return {
+        x: ((e.clientX - rect.left) / rect.width) * W,
+        y: ((e.clientY - rect.top) / rect.height) * H
+      };
+    }
+
+    canvas.addEventListener("pointerdown", (e) => {
+      const pos = getPointerPos(e);
+
+      // 1. Check eggs first
+      for (const egg of world.eggs) {
+        if (Math.hypot(pos.x - egg.x, pos.y - (egg.y - 12)) < 26) {
+          egg.wobbleVel = (Math.random() < 0.5 ? -1 : 1) * 16;
+          egg.progress += 3.2;
+          AudioFX.rattle();
+          spawnParticles(egg.x, egg.y - 12, SPECIES[egg.type].color, 7, 55);
+          logEvent(`<strong>🥚 ${SPECIES[egg.type].name} Egg:</strong> Rattling! Incubation boosted.`);
+          return;
+        }
+      }
+
+      // 2. Check dinosaurs (reverse order for top-most hit)
+      for (let i = world.dinos.length - 1; i >= 0; i--) {
+        const d = world.dinos[i];
+        const centerY = d.y - d.liftY - 30 * d.growth;
+        if (Math.abs(pos.x - d.x) < 46 * d.growth && Math.abs(pos.y - centerY) < 42 * d.growth) {
+          dragState = { dino: d, startX: pos.x, startY: pos.y, moved: false };
+          canvas.setPointerCapture(e.pointerId);
+          return;
+        }
+      }
+    });
+
+    canvas.addEventListener("pointermove", (e) => {
+      if (!dragState) return;
+      const pos = getPointerPos(e);
+      const d = dragState.dino;
+      if (!dragState.moved && Math.hypot(pos.x - dragState.startX, pos.y - dragState.startY) > 8) {
+        if (d.state === "fighting" || d.growth < 0.75) return;
+        dragState.moved = true;
+        d.state = "dragged";
+      }
+      if (dragState.moved) {
+        d.x = Math.max(40, Math.min(W - 40, pos.x));
+        d.liftY = Math.max(25, Math.min(185, GROUND_Y - pos.y));
+      }
+    });
+
+    canvas.addEventListener("pointerup", () => {
+      if (!dragState) return;
+      const { dino: d, moved } = dragState;
+      dragState = null;
+
+      if (!moved) {
+        triggerClickReaction(d);
+        return;
+      }
+
+      // Check drop target for duel
+      const target = world.dinos.find(
+        other => other.id !== d.id && other.growth >= 0.75 && other.state === "roam" && Math.abs(other.x - d.x) < 95
+      );
+      if (target) {
+        startDuel(d, target);
+      } else {
+        d.state = "falling";
+      }
+    });
+
+    // Simulation Update
+    function update(dt) {
+      if (world.hitStop > 0) {
+        world.hitStop -= dt;
+        return;
+      }
+      world.time += dt;
+      world.cameraShake = Math.max(0, world.cameraShake - dt * 28);
+
+      // Embers
+      for (const em of world.embers) {
+        em.y -= em.vy * dt;
+        em.x += em.vx * dt;
+        if (em.y < 35) {
+          em.x = 205 + (Math.random() - 0.5) * 26;
+          em.y = 122;
+        }
+      }
+
+      // Pterosaurs
+      for (const pt of world.pterosaurs) {
+        pt.x += pt.speed * dt;
+        pt.phase += dt * 7;
+        if (pt.x > W + 70) pt.x = -70;
+      }
+
+      // Eggs incubation & hatching
+      for (let i = world.eggs.length - 1; i >= 0; i--) {
+        const egg = world.eggs[i];
+        egg.progress += dt;
+        egg.wobble += egg.wobbleVel * dt;
+        egg.wobbleVel += (-egg.wobble * 48 - egg.wobbleVel * 6) * dt;
+
+        if (egg.progress >= egg.maxTime) {
+          const baby = createDino(egg.type, egg.x, 0.38);
+          world.dinos.push(baby);
+          world.eggs.splice(i, 1);
+          AudioFX.hatch();
+          spawnParticles(egg.x, egg.y - 10, "#f8f8f2", 16, 80);
+          spawnFloatingText(egg.x, egg.y - 34, `🐣 Baby ${SPECIES[egg.type].name}!`, "#50fa7b");
+          logEvent(`<strong>🐣 Hatched:</strong> A baby ${SPECIES[egg.type].name} emerged and will grow into an adult!`);
+          refreshDropdowns();
+        }
+      }
+
+      // Dinosaurs AI, separation, egg avoidance & combat
+      for (const d of world.dinos) {
+        const sp = SPECIES[d.type];
+        d.blink -= dt;
+        if (d.blink < -0.14) d.blink = 2.5 + Math.random() * 4;
+        if (d.reactionTimer > 0) d.reactionTimer -= dt;
+        if (d.flipAngle > 0) {
+          d.flipAngle += dt * 11;
+          if (d.flipAngle >= Math.PI * 2) d.flipAngle = 0;
+        }
+
+        // Organic growth from 0.38x hatchling to 1.0x adult
+        if (d.growth < 1.0) {
+          const prevAdult = d.growth >= 0.75;
+          d.growth = Math.min(1.0, d.growth + dt * 0.022);
+          if (!prevAdult && d.growth >= 0.75) refreshDropdowns();
+        }
+
+        if (d.state === "dragged") continue;
+
+        if (d.state === "falling") {
+          d.liftY -= 420 * dt;
+          if (d.liftY <= 0) {
+            d.liftY = 0;
+            d.state = "roam";
+            spawnParticles(d.x, d.y, "#6272a4", 8, 50);
+          }
+          continue;
+        }
+
+        if (d.state === "fighting" && d.partner) {
+          const p = d.partner;
+          const desiredDist = 86;
+          const diff = p.x - d.x;
+          d.dir = diff >= 0 ? 1 : -1;
+          if (Math.abs(diff) > desiredDist) {
+            d.x += Math.sign(diff) * sp.speed * 1.35 * dt;
+            d.phase += dt * 12;
+          }
+          d.moveCooldown -= dt;
+          if (d.moveCooldown <= 0) {
+            d.moveCooldown = 1.15 + Math.random() * 0.65;
+            executeMove(d, p);
+          }
+          continue;
+        }
+
+        // Peaceful Roaming + Off-screen wrap
+        d.phase += dt * (sp.speed * 0.14);
+        d.x += d.dir * sp.speed * (0.7 + 0.3 * d.growth) * dt;
+
+        if (d.x > W + 95) d.x = -85;
+        if (d.x < -95) d.x = W + 85;
+
+        // Anti-cluttering horizontal separation
+        for (const other of world.dinos) {
+          if (other.id === d.id || other.state !== "roam") continue;
+          const dx = d.x - other.x;
+          if (Math.abs(dx) < 88 && Math.sign(dx) === -d.dir) {
+            d.dir *= -1;
+            break;
+          }
+        }
+
+        // Adults gently steer around egg nests so eggs aren't squashed
+        if (d.growth >= 0.75) {
+          for (const egg of world.eggs) {
+            const dx = egg.x - d.x;
+            if (Math.abs(dx) < 42 && Math.sign(dx) === d.dir) {
+              d.dir *= -1;
+              break;
+            }
+          }
+        }
+
+        // Watering hole ripple interaction (x between 820 and 990)
+        if (d.x > 830 && d.x < 980 && Math.random() < dt * 1.4) {
+          world.ripples.push({ x: d.x, r: 3, maxR: 26, alpha: 0.7 });
+        }
+      }
+
+      // Foliage sway
+      for (const f of world.ferns) {
+        let targetBend = Math.sin(world.time * 2 + f.x * 0.02) * 3;
+        for (const d of world.dinos) {
+          if (d.liftY < 10 && Math.abs(d.x - f.x) < 32) {
+            targetBend += d.dir * 11;
+          }
+        }
+        f.bend += (targetBend - f.bend) * Math.min(1, dt * 10);
+      }
+
+      // Ripples, shockwaves & particles
+      for (let i = world.ripples.length - 1; i >= 0; i--) {
+        const rp = world.ripples[i];
+        rp.r += 24 * dt;
+        rp.alpha -= 0.65 * dt;
+        if (rp.alpha <= 0) world.ripples.splice(i, 1);
+      }
+      for (let i = world.shockwaves.length - 1; i >= 0; i--) {
+        const sw = world.shockwaves[i];
+        sw.r += 220 * dt;
+        sw.alpha -= 1.35 * dt;
+        if (sw.alpha <= 0) world.shockwaves.splice(i, 1);
+      }
+      for (let i = world.particles.length - 1; i >= 0; i--) {
+        const pt = world.particles[i];
+        pt.x += pt.vx * dt;
+        pt.y += pt.vy * dt;
+        if (!pt.text) pt.vy += 190 * dt;
+        pt.life -= dt;
+        if (pt.life <= 0) world.particles.splice(i, 1);
+      }
+    }
+
+    // Rendering
+    function drawDino(d) {
+      const sp = SPECIES[d.type];
+      const totalScale = sp.scale * d.growth;
+      const swing = d.state === "dragged"
+        ? Math.sin(world.time * 16) * 0.45
+        : Math.sin(d.phase) * 0.42;
+      const bounce = d.state === "dragged" ? 0 : Math.abs(Math.sin(d.phase)) * 3;
+
+      ctx.save();
+      ctx.translate(d.x, d.y - d.liftY - bounce);
+
+      // Ground contact shadow (or drop reticle when dragged)
+      if (d.liftY > 4) {
+        ctx.save();
+        ctx.translate(0, d.liftY + bounce);
+        ctx.strokeStyle = "#ff5555";
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 34 * totalScale, 8, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      } else {
+        ctx.fillStyle = "rgba(0,0,0,0.35)";
+        ctx.beginPath();
+        ctx.ellipse(0, 2, 34 * totalScale, 6 * totalScale, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      if (d.flipAngle > 0) ctx.rotate(d.flipAngle);
+      ctx.scale(d.dir * totalScale, totalScale);
+
+      // Articulated Legs
+      const drawLeg = (lx, ly, ang, col) => {
+        ctx.save();
+        ctx.translate(lx, ly);
+        ctx.rotate(ang);
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.roundRect(-4, 0, 8, 22, 3);
+        ctx.fill();
+        ctx.restore();
+      };
+
+      drawLeg(-12, -22, -swing, sp.dark);
+      drawLeg(12, -22, swing, sp.dark);
+
+      // Species-specific silhouette
+      ctx.fillStyle = sp.color;
+      if (d.type === "brachiosaurus") {
+        // Tail, Torso & Tall Neck
+        ctx.beginPath();
+        ctx.moveTo(-48, -16); ctx.lineTo(-18, -28); ctx.lineTo(-18, -18); ctx.closePath();
+        ctx.fill();
+        ctx.beginPath();
+        ctx.ellipse(0, -26, 22, 13, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(12, -28); ctx.lineTo(30, -68); ctx.lineTo(40, -65); ctx.lineTo(22, -22);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.roundRect(28, -72, 19, 10, 4);
+        ctx.fill();
+        drawEye(40, -68);
+      } else if (d.type === "triceratops") {
+        ctx.beginPath();
+        ctx.ellipse(-2, -25, 24, 13, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // Frill & Horns
+        ctx.fillStyle = sp.dark;
+        ctx.beginPath();
+        ctx.ellipse(18, -32, 8, 14, -0.25, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = sp.color;
+        ctx.beginPath();
+        ctx.roundRect(18, -33, 22, 14, 5);
+        ctx.fill();
+        ctx.fillStyle = "#f8f8f2";
+        ctx.beginPath();
+        ctx.moveTo(26, -33); ctx.lineTo(48, -42); ctx.lineTo(29, -29);
+        ctx.moveTo(37, -27); ctx.lineTo(47, -32); ctx.lineTo(38, -24);
+        ctx.fill();
+        drawEye(27, -28);
+      } else if (d.type === "stegosaurus") {
+        // Dorsal Plates
+        ctx.fillStyle = sp.dark;
+        [-14, -4, 6, 15].forEach((px, idx) => {
+          const h = idx === 1 || idx === 2 ? 15 : 11;
+          ctx.beginPath();
+          ctx.moveTo(px - 5, -32); ctx.lineTo(px, -32 - h); ctx.lineTo(px + 5, -32);
+          ctx.fill();
+        });
+        ctx.fillStyle = sp.color;
+        ctx.beginPath();
+        ctx.ellipse(0, -24, 24, 13, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(-42, -25); ctx.lineTo(-20, -28); ctx.lineTo(-20, -20);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.roundRect(21, -28, 15, 9, 4);
+        ctx.fill();
+        drawEye(30, -24);
+      } else if (d.type === "ankylosaurus") {
+        // Clubbed tail & armored shell
+        ctx.beginPath();
+        ctx.rect(-42, -23, 22, 5);
+        ctx.fill();
+        ctx.fillStyle = sp.dark;
+        ctx.beginPath();
+        ctx.ellipse(-44, -20.5, 7, 5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = sp.color;
+        ctx.beginPath();
+        ctx.ellipse(0, -22, 25, 12, 0, Math.PI, 0);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.roundRect(22, -27, 16, 9, 4);
+        ctx.fill();
+        drawEye(31, -23);
+      } else if (d.type === "spinosaurus") {
+        // Radial Sail
+        ctx.fillStyle = sp.dark;
+        ctx.beginPath();
+        ctx.arc(0, -28, 22, Math.PI, 0);
+        ctx.fill();
+        ctx.fillStyle = sp.color;
+        ctx.beginPath();
+        ctx.moveTo(-46, -24); ctx.lineTo(-18, -30); ctx.lineTo(-18, -20);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.ellipse(0, -25, 22, 11, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.roundRect(18, -42, 26, 11, 4);
+        ctx.fill();
+        drawEye(26, -38);
+      } else {
+        // T-Rex & Velociraptor bipedal stance
+        const headW = d.type === "trex" ? 24 : 20;
+        const headH = d.type === "trex" ? 15 : 10;
+        ctx.beginPath();
+        ctx.moveTo(-44, -27); ctx.lineTo(-16, -32); ctx.lineTo(-16, -21);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.ellipse(0, -27, 20, 11, -0.15, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.roundRect(14, -46, headW, headH, 4);
+        ctx.fill();
+        drawEye(22, -41);
+      }
+
+      // Near Legs
+      drawLeg(-6, -22, swing, sp.color);
+      drawLeg(16, -22, -swing, sp.color);
+
+      ctx.restore();
+
+      // HP bar during duel
+      if (d.state === "fighting") {
+        const bw = 54;
+        const pct = Math.max(0, d.hp / d.maxHp);
+        ctx.fillStyle = "rgba(0,0,0,0.65)";
+        ctx.fillRect(d.x - bw / 2, d.y - 72 * totalScale, bw, 6);
+        ctx.fillStyle = pct > 0.4 ? "#50fa7b" : "#ff5555";
+        ctx.fillRect(d.x - bw / 2, d.y - 72 * totalScale, bw * pct, 6);
+      }
+    }
+
+    function drawEye(ex, ey) {
+      ctx.fillStyle = "#f8f8f2";
+      ctx.beginPath();
+      ctx.arc(ex, ey, 2.3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#191a24";
+      ctx.beginPath();
+      ctx.arc(ex + 0.7, ey, 1.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    function drawEgg(egg) {
+      const sp = SPECIES[egg.type];
+      ctx.save();
+      ctx.translate(egg.x, egg.y);
+
+      // Twig nest
+      ctx.fillStyle = "#44475a";
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 19, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#ffb86c";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(-15, -1); ctx.quadraticCurveTo(0, 5, 15, -1);
+      ctx.stroke();
+
+      // Wobbling Egg
+      ctx.rotate(egg.wobble * 0.08);
+      ctx.fillStyle = "#f8f8f2";
+      ctx.beginPath();
+      ctx.ellipse(0, -11, 9, 12, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Species-specific egg markings
+      ctx.fillStyle = sp.color;
+      ctx.beginPath();
+      ctx.arc(-3, -13, 2.2, 0, Math.PI * 2);
+      ctx.arc(3.5, -9, 2.6, 0, Math.PI * 2);
+      ctx.arc(-1, -6, 1.8, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+    }
+
+    function render() {
+      ctx.save();
+      if (world.cameraShake > 0) {
+        ctx.translate(
+          (Math.random() - 0.5) * world.cameraShake,
+          (Math.random() - 0.5) * world.cameraShake
+        );
+      }
+
+      // Sky gradient
+      const sky = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
+      sky.addColorStop(0, "#14151f");
+      sky.addColorStop(0.65, "#242636");
+      sky.addColorStop(1, "#33374d");
+      ctx.fillStyle = sky;
+      ctx.fillRect(0, 0, W, H);
+
+      // Twinkling stars
+      for (const s of world.stars) {
+        const alpha = 0.35 + 0.55 * Math.abs(Math.sin(world.time * 1.6 + s.phase));
+        ctx.fillStyle = `rgba(248, 248, 242, ${alpha.toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Glowing Moon
+      ctx.fillStyle = "rgba(241, 250, 140, 0.12)";
+      ctx.beginPath();
+      ctx.arc(1065, 68, 44, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#f1fa8c";
+      ctx.beginPath();
+      ctx.arc(1065, 68, 22, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Stratovolcano & Mountain Range
+      ctx.fillStyle = "#1d1e2b";
+      ctx.beginPath();
+      ctx.moveTo(40, GROUND_Y); ctx.lineTo(205, 118); ctx.lineTo(370, GROUND_Y);
+      ctx.moveTo(310, GROUND_Y); ctx.lineTo(520, 148); ctx.lineTo(730, GROUND_Y);
+      ctx.moveTo(680, GROUND_Y); ctx.lineTo(910, 134); ctx.lineTo(1150, GROUND_Y);
+      ctx.fill();
+
+      // Caldera Lava Glow & Rising Embers
+      ctx.fillStyle = "#ff5555";
+      ctx.beginPath();
+      ctx.moveTo(186, 132); ctx.lineTo(205, 118); ctx.lineTo(224, 132);
+      ctx.lineTo(212, 138); ctx.lineTo(205, 131); ctx.lineTo(197, 138);
+      ctx.fill();
+
+      for (const em of world.embers) {
+        ctx.fillStyle = "rgba(255, 184, 108, 0.75)";
+        ctx.beginPath();
+        ctx.arc(em.x, em.y, 2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Gliding Pterosaurs
+      ctx.strokeStyle = "#6272a4";
+      ctx.lineWidth = 2;
+      for (const pt of world.pterosaurs) {
+        const wing = Math.sin(pt.phase) * 8;
+        ctx.beginPath();
+        ctx.moveTo(pt.x - 14, pt.y + wing);
+        ctx.quadraticCurveTo(pt.x - 5, pt.y - 5, pt.x, pt.y);
+        ctx.quadraticCurveTo(pt.x + 5, pt.y - 5, pt.x + 14, pt.y + wing);
+        ctx.stroke();
+      }
+
+      // Ground Base
+      const gnd = ctx.createLinearGradient(0, GROUND_Y, 0, H);
+      gnd.addColorStop(0, "#3b3e52");
+      gnd.addColorStop(1, "#1e202b");
+      ctx.fillStyle = gnd;
+      ctx.fillRect(0, GROUND_Y, W, H - GROUND_Y);
+
+      // Reflective Watering Hole
+      ctx.fillStyle = "#295c7a";
+      ctx.beginPath();
+      ctx.ellipse(905, GROUND_Y + 8, 95, 10, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#8be9fd";
+      ctx.lineWidth = 1.2;
+      for (const rp of world.ripples) {
+        ctx.globalAlpha = Math.max(0, rp.alpha);
+        ctx.beginPath();
+        ctx.ellipse(rp.x, GROUND_Y + 8, rp.r, rp.r * 0.25, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+
+      // Ground Horizon Line
+      ctx.strokeStyle = "#6272a4";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(0, GROUND_Y);
+      ctx.lineTo(W, GROUND_Y);
+      ctx.stroke();
+
+      // Wind-reactive Ferns
+      ctx.strokeStyle = "#50fa7b";
+      ctx.lineWidth = 2;
+      for (const f of world.ferns) {
+        ctx.beginPath();
+        ctx.moveTo(f.x, GROUND_Y);
+        ctx.quadraticCurveTo(f.x + f.bend * 0.5, GROUND_Y - f.size * 0.6, f.x + f.bend, GROUND_Y - f.size);
+        ctx.stroke();
+      }
+
+      // Eggs & Dinosaurs
+      for (const egg of world.eggs) drawEgg(egg);
+      for (const d of world.dinos) drawDino(d);
+
+      // Shockwaves & Particles
+      for (const sw of world.shockwaves) {
+        ctx.strokeStyle = sw.color;
+        ctx.globalAlpha = Math.max(0, sw.alpha);
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(sw.x, sw.y, sw.r, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+
+      for (const pt of world.particles) {
+        ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
+        if (pt.text) {
+          ctx.font = "bold 13px ui-monospace, monospace";
+          ctx.fillStyle = pt.color;
+          ctx.textAlign = "center";
+          ctx.fillText(pt.text, pt.x, pt.y);
+        } else {
+          ctx.fillStyle = pt.color;
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, pt.size, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.globalAlpha = 1;
+      ctx.restore();
+    }
+
+    let lastTime = performance.now();
+    function loop(now) {
+      const dt = Math.min(0.05, (now - lastTime) / 1000);
+      lastTime = now;
+      update(dt);
+      render();
+      requestAnimationFrame(loop);
+    }
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>

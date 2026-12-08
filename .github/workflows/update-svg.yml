@@ -1,0 +1,36 @@
+name: Regenerate Dino Valley SVG
+
+on:
+  schedule:
+    - cron: "0 0 * * *"
+  workflow_dispatch:
+  push:
+    paths:
+      - "scripts/generate_dinos.py"
+      - ".github/workflows/update-svg.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  build-svg:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Generate animated SVG
+        run: python scripts/generate_dinos.py
+
+      - name: Commit updated SVG
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add assets/valley.svg
+          git diff --quiet && git diff --staged --quiet || git commit -m "chore(svg): update automated valley banner"
+          git push
